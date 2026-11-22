@@ -1,119 +1,155 @@
 (function () {
   'use strict';
-  const CONFIG = 'shower-clock.sync.v1';
-  let storage; try { storage = window.localStorage; } catch { storage = {getItem(){throw Error('Unavailable')},setItem(){throw Error('Unavailable')}}; }
-  let log = new ShowerSessions.SessionLog(storage);
-  const status = document.getElementById('log-status');
-  const dialog = document.getElementById('session-dialog');
-  const urlInput = document.getElementById('sync-url');
-  const keyInput = document.getElementById('sync-token');
-  const submit = document.getElementById('sync-submit');
-  const disconnect = document.getElementById('sync-disconnect');
-  const connectionStatus = document.getElementById('connection-status');
-  let config = null;
-  try {
-    const saved = JSON.parse(storage.getItem(CONFIG));
-    if (saved && ShowerSessions.validEndpoint(saved.url) && /^[a-f0-9]{64}$/.test(saved.token)) config = saved;
-  } catch {}
-  let sync = new ShowerSessions.Sync(log, () => config);
-  let connectionNotice = '', verified = false;
-  function displaySettings() {
-    urlInput.value = config?.url || '';
-    keyInput.value = '';
-    keyInput.placeholder = config ? 'Saved key on this device' : '';
-    submit.textContent = config ? 'Check connection and sync' : 'Connect and sync';
-    disconnect.hidden = !config;
-  }
-  let releaseLock = null, requested = false;
-  const showStatus = () => {
-    status.textContent = log.error || (config ? (sync.message || `${log.pending().length} session(s) waiting to sync`) : 'Saved on this device. Google Sheets is not connected yet.');
-    document.getElementById('session-count').textContent = `${log.state.sessions.length} completed session(s)`;
-    let message = connectionNotice;
-    if (!message && config) {
-      const saved = verified ? 'Connected to Google Sheets.' : 'Connection settings saved on this device.';
-      const next = sync.message || (log.pending().length ? 'Completed sessions are waiting to sync.' : 'No completed sessions waiting to sync.');
-      message = saved + ' ' + next;
-    }
-    if (connectionStatus.textContent !== message) connectionStatus.textContent = message;
+  const { SessionLog, dailySessions, KEY } = ShowerSessions;
+  const byId = id => document.getElementById(id);
+  const getStorage = () => {
+    try { return window.localStorage; }
+    catch { return {getItem(){throw Error('Unavailable')},setItem(){throw Error('Unavailable')}}; }
   };
-  const flush = async () => { await sync.flush(); showStatus(); };
-  async function begin() {
-    if (document.hidden || requested || releaseLock) return;
-    if (!navigator.locks) { status.textContent = 'Session tracking needs an updated browser with Web Locks support.'; return; }
-    requested = true;
-    await navigator.locks.request('shower-clock-tracking', async () => {
-      requested = false;
-      if (document.hidden) return;
-      log = new ShowerSessions.SessionLog(storage); sync.log = log;
-      log.recover();
-      const a = log.start(); window.resetSessionTimer(a.start); flush();
-      await new Promise(resolve => { releaseLock = resolve; });
-      releaseLock = null;
-    });
+  const storage = getStorage();
+  const status = byId('log-status');
+  const dialog = byId('session-dialog');
+  const days = byId('log-days');
+  let log = new SessionLog(storage);
+  const unsaved = new Map();
+  let request = null, release = null, pagePaused = false;
+  let trackingError = '';
+  const visible = () => !pagePaused && !document.hidden;
+
+  function duration(ms) {
+    const sec = Math.floor(ms / 1000);
+    const min = Math.floor(sec / 60);
+    return min + ':' + String(sec % 60).padStart(2, '0');
   }
-  function end(reason) { if (!releaseLock) return; log.finish(reason); showStatus(); flush(); releaseLock(); }
-  document.addEventListener('visibilitychange', () => document.hidden ? end('hidden') : begin());
-  window.addEventListener('pagehide', () => end('pagehide'));
-  window.addEventListener('pageshow', () => { if (!document.hidden) begin(); });
-  window.addEventListener('online', flush);
-  setInterval(() => { if (!document.hidden && releaseLock) { log.heartbeat(); flush(); } }, 15000);
-  // A timer reset changes only the displayed stopwatch, not the foreground session record.
-  document.getElementById('session-log-btn').addEventListener('click', e => {
-    e.stopPropagation(); showStatus(); dialog.showModal();
+  function time(at, timezone) {
+    const opts = {hour:'numeric', minute:'2-digit'};
+    try { return new Intl.DateTimeFormat(undefined,{...opts,timeZone:timezone}).format(at); }
+    catch { return new Intl.DateTimeFormat(undefined,opts).format(at); }
+  }
+  function showStatus() {
+    const value = trackingError || log.error || (release && log.state.active
+      ? 'Recording now'
+      : request ? 'Waiting for the other clock tab' : 'Saved on this device');
+    if (status.textContent !== value) status.textContent = value;
+  }
+  const make = (tag, className, text) => {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined) node.textContent = text;
+    return node;
+  };
+  function completed() {
+    const saved = new SessionLog(storage);
+    // A failed write does not make an unsaved row disappear from this open tab.
+    const records = new Map(saved.state.sessions.map(row => [row.id,row]));
+    unsaved.forEach(row => { if (!records.has(row.id)) records.set(row.id,row); });
+    log.state.sessions.forEach(row => { if (!records.has(row.id)) records.set(row.id,row); });
+    saved.state.sessions = [...records.values()];
+    return saved;
+  }
+  function render() {
+    showStatus();
+    const entries = completed().state.sessions;
+    byId('session-count').textContent = entries.length + ' completed';
+    const groups = dailySessions(entries);
+    if (!groups.length) {
+      days.replaceChildren(make('p','log-empty','No completed sessions yet.'));
+      return;
+    }
+    const max = groups.reduce((a, d) => Math.max(a, d.durationMs), 0);
+    const nodes = groups.map(day => {
+      const section = make('section','log-day');
+      const header = make('div','log-day-header');
+      const date = new Date(day.date + 'T12:00:00Z');
+      const heading = new Intl.DateTimeFormat(undefined,{month:'short',day:'numeric',year:'numeric',timeZone:'UTC'}).format(date);
+      header.append(make('h3','',heading),make('strong','log-duration',duration(day.durationMs)));
+      const list = make('ul','log-sessions');
+      for (const row of day.sessions) {
+        const item = make('li','log-row');
+        const label = time(row.start,row.timezone) + ' – ' + time(row.end,row.timezone);
+        const interval = make('span','log-time',label);
+        if (row.estimated) interval.append(make('small','log-estimate','Estimated end'));
+        item.append(interval, make('span','log-duration',duration(row.durationMs)));
+        list.append(item);
+      }
+      const meter = make('div','log-meter');
+      meter.setAttribute('aria-hidden','true');
+      const fill = make('div','log-meter-fill');
+      fill.style.width = 100 * day.durationMs / max + '%';
+      meter.append(fill);
+      section.append(header,meter,list);
+      return section;
+    });
+    days.replaceChildren(...nodes);
+  }
+  function update() { if (dialog.open) render(); else showStatus(); }
+  function begin() {
+    if (!visible() || request) return;
+    if (!navigator.locks) { trackingError = 'This browser cannot record sessions. Open the clock in an updated browser.'; update(); return; }
+    const controller = new AbortController();
+    request = controller;
+    trackingError = '';
+    navigator.locks.request('shower-clock-tracking', {signal:controller.signal}, async () => {
+      if (!visible()) return;
+      log = new SessionLog(storage);
+      const ids = new Set(log.state.sessions.map(row => row.id));
+      unsaved.forEach(row => { if (!ids.has(row.id)) log.state.sessions.push(row); });
+      const previous = log.recover();
+      if (previous && log.error) unsaved.set(previous.id,previous);
+      const active = log.start();
+      if (active) unsaved.clear();
+      if (!active) { trackingError = log.error || 'Could not start recording on this device.'; return; }
+      await new Promise(resolve => {
+        release = resolve;
+        window.resetSessionTimer(active.start);
+        update();
+      });
+    }).catch(error => {
+      if (error.name !== 'AbortError') trackingError = 'Could not start recording on this device.';
+    }).finally(() => {
+      release = null;
+      request = null;
+      // Visibility may have changed while the old owner was releasing its lock.
+      if (visible() && !trackingError) begin(); else update();
+    });
+    update();
+  }
+  function end(reason) {
+    if (release) {
+      const row = log.finish(reason);
+      if (row && log.error) unsaved.set(row.id,row);
+      else if (!log.error) unsaved.clear();
+      const unlock = release;
+      release = null;
+      unlock();
+    } else if (request) {
+      // Do not keep a hidden tab queued ahead of an eligible clock instance.
+      request.abort();
+    }
+    update();
+  }
+  document.addEventListener('visibilitychange', () => visible() ? begin() : end('hidden'));
+  window.addEventListener('pagehide', () => { pagePaused = true; end('pagehide'); });
+  window.addEventListener('pageshow', () => { pagePaused = false; if (visible()) begin(); });
+  window.addEventListener('storage', e => { if (e.key === KEY && dialog.open) render(); });
+  setInterval(() => { if (visible() && release) { log.heartbeat(); if (!log.error) unsaved.clear(); showStatus(); } }, 15000);
+  byId('session-log-btn').addEventListener('click', e => {
+    e.stopPropagation();
+    render();
+    dialog.showModal();
   });
   dialog.addEventListener('click', e => e.stopPropagation());
-  document.getElementById('log-close').addEventListener('click', () => dialog.close());
-  document.getElementById('log-export').addEventListener('click', () => {
-    const url = URL.createObjectURL(new Blob([log.csv()], { type: 'text/csv;charset=utf-8' }));
-    const a = document.createElement('a'); a.href = url; a.download = 'shower-clock-log.csv'; a.click();
+  byId('log-close').addEventListener('click', () => dialog.close());
+  byId('log-export').addEventListener('click', () => {
+    const url = URL.createObjectURL(new Blob([completed().csv()], {type:'text/csv;charset=utf-8'}));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'shower-clock-log.csv';
+    document.body.append(link);
+    link.click();
+    link.remove();
     setTimeout(() => URL.revokeObjectURL(url), 60000);
   });
-  document.getElementById('sync-settings').addEventListener('submit', async e => {
-    e.preventDefault();
-    if (submit.disabled) return;
-    const url = urlInput.value.trim();
-    const token = keyInput.value.trim() || (url === config?.url ? config.token : '');
-    if (!ShowerSessions.validEndpoint(url)) {
-      connectionNotice = 'Paste the Google Apps Script deployment URL ending in /exec.';
-      showStatus(); return;
-    }
-    if (!/^[a-f0-9]{64}$/.test(token)) {
-      connectionNotice = 'Paste the 64-character value of CONNECTION_KEY for this URL.';
-      showStatus(); return;
-    }
-    const candidate = { url, token };
-    submit.disabled = disconnect.disabled = true;
-    urlInput.readOnly = keyInput.readOnly = true;
-    connectionNotice = 'Checking the connection with Google…';
-    showStatus();
-    try {
-      // An authenticated empty batch tests the key without creating a shower entry.
-      await sync.sendBatch(candidate, [], AbortSignal.timeout(20000));
-      try { storage.setItem(CONFIG, JSON.stringify(candidate)); }
-      catch { connectionNotice = 'Google accepted the key, but this browser could not save it.'; return; }
-      config = candidate;
-      verified = true;
-      sync = new ShowerSessions.Sync(log, () => config);
-      connectionNotice = '';
-      displaySettings();
-      flush();
-    } catch (error) {
-      connectionNotice = error.message === 'Receiver declined the request'
-        ? 'Google declined the connection. Check the deployment URL and connection key, then try again.'
-        : 'Could not confirm the connection. Check your internet connection and deployment URL, then try again.';
-    } finally {
-      submit.disabled = disconnect.disabled = false;
-      urlInput.readOnly = keyInput.readOnly = false;
-      showStatus();
-    }
-  });
-  disconnect.addEventListener('click', () => {
-    try { storage.removeItem(CONFIG); }
-    catch { connectionNotice = 'This browser could not remove the saved connection.'; showStatus(); return; }
-    config = null; sync = new ShowerSessions.Sync(log, () => config);
-    verified = false; connectionNotice = 'Disconnected from Google Sheets.';
-    displaySettings(); showStatus();
-  });
-  displaySettings(); submit.disabled = false;
-  begin(); showStatus();
+  begin();
+  showStatus();
 })();

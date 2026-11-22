@@ -12,3 +12,21 @@
 #session-dialog button { font: inherit; padding: 8px 12px; border-radius: 9px; border: 1px solid #748a90; color: #162f36; background: white; margin: 5px 3px 5px 0; }
 #session-dialog details { margin-top: 16px; }
 #log-status { font-weight: 600; }
+#session-dialog { padding: clamp(12px, 4vw, 22px); max-height: min(85dvh, 720px); overscroll-behavior: contain; }
+#session-dialog h2 { margin-bottom: 5px; }
+.log-toolbar, .log-day-header, .log-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+#session-count, #log-status { margin: 0; font-size: .86em; }
+#log-status { margin-bottom: 12px; }
+.log-day { margin: 0 0 8px; border: 1px solid #c9dadf; border-radius: 10px; }
+.log-day-header { background: #dcebee; padding: 5px 10px; border-radius: 9px 9px 0 0; }
+.log-day h3 { margin: 0; font-size: .92em; }
+.log-sessions { list-style: none; padding: 0; margin: 0; }
+.log-row { padding: 5px 10px; font-size: .87em; }
+.log-row + .log-row { border-top: 1px solid #dbe8eb; }
+.log-time { min-width: 0; }
+.log-estimate { display: block; color: #47616a; }
+.log-duration { font-size: 1.11em; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.log-empty { padding: 8px 10px; background: #edf4f6; border-radius: 9px; }
+#session-dialog button { min-height: 44px; }
+.log-meter { height: 3px; background: #e8f1f3; }
+.log-meter-fill { height: 100%; background: #5a979b; }

@@ -222,23 +222,19 @@
     <link rel="stylesheet" href="pearl.css">
 <link rel="stylesheet" href="weather-motion.css?v=1">
 <link rel="stylesheet" href="themes.css?v=3">
-<link rel="stylesheet" href="session-log.css?v=2"></head>
+<link rel="stylesheet" href="session-log.css?v=3"></head>
 <body>
     <dialog id="session-dialog" aria-labelledby="log-title">
       <h2 id="log-title">Shower log</h2>
-      <p id="session-count"></p><p id="log-status" role="status"></p>
-      <p>Each time this screen becomes visible starts a session. Leaving it ends the session, including switching apps or locking the screen. Only sessions lasting at least one minute are saved. This records screen time, not whether you are actually showering.</p>
-      <p>If iOS closes the app without a final event, the end is marked estimated from the last saved checkpoint. Clearing website data removes local records.</p>
-      <button id="log-export">Export CSV backup</button>
-      <details><summary>Google Sheets connection</summary>
-        <p>One-time setup is required. Only connect your own deployed receiver. No Google password belongs here.</p>
-        <form id="sync-settings">
-          <label>Google Apps Script URL<input id="sync-url" type="url" autocapitalize="none" spellcheck="false" autocomplete="off" required></label>
-          <label>Connection key<input id="sync-token" type="password" autocapitalize="none" spellcheck="false" autocomplete="off"></label>
-          <button id="sync-submit" type="submit" disabled>Connect and sync</button>
-        </form>
-        <p id="connection-status" role="status" aria-live="polite"></p>
-        <button id="sync-disconnect" hidden>Disconnect Sheets</button>
+      <div class="log-toolbar">
+        <p id="session-count"></p>
+        <button id="log-export">Export CSV</button>
+      </div>
+      <p id="log-status" role="status" aria-live="polite"></p>
+      <div id="log-days" aria-label="Completed sessions by day"></div>
+      <details class="log-help"><summary>How recording works</summary>
+        <p>Sessions save automatically when you leave the clock. Only sessions lasting at least one minute count. Time is stored only here on this device.</p>
+        <p>If iOS closes the app before it can save the exact end, the last saved checkpoint is marked estimated. Export a backup before clearing website data.</p>
       </details>
       <details><summary>Weather location</summary>
         <p id="weather-place-status" role="status"></p>
@@ -415,7 +411,7 @@
 
         window.addEventListener('resize', protectScreen);
     </script>
-    <script src="session-log.js?v=3"></script>
-    <script src="session-ui.js?v=2"></script>
+    <script src="session-log.js?v=4"></script>
+    <script src="session-ui.js?v=3"></script>
 </body>
 </html>
